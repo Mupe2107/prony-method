@@ -1,0 +1,175 @@
+import numpy as np
+import matplotlib.pyplot as plt
+
+def prony_method(x, dt, num_components):
+    N = len(x)
+    p = num_components
+
+    # STEP 1: Solve for the linear prediction coefficients (a)
+    X_matrix = np.zeros((N - p, p))
+    x_vector = x[p:]
+
+    for col in range(p):
+        X_matrix[:, col] = x[p - 1 - col: N - 1 - col]
+
+    a_coeffs, _, _, _ = np.linalg.lstsq(X_matrix, -x_vector, rcond=None)
+    poly_coeffs = np.concatenate(([1], a_coeffs))
+
+    # STEP 2: Find the roots of the polynomial (z_k)
+    z_roots = np.roots(poly_coeffs)
+
+    # STEP 3: Extract Frequency and Damping
+    s_values = np.log(z_roots) / dt
+    alphas = np.real(s_values)
+    freqs = np.imag(s_values) / (2 * np.pi)
+
+    # STEP 4: Solve for Amplitudes and Phases (h_k)
+    V_matrix = np.zeros((N, p), dtype=complex)
+    for k in range(p):
+        V_matrix[:, k] = z_roots[k] ** np.arange(N)
+
+    h_values, _, _, _ = np.linalg.lstsq(V_matrix, x, rcond=None)
+
+    amplitudes = np.abs(h_values)
+    phases = np.angle(h_values)
+
+    return freqs, alphas, amplitudes, phases, z_roots, h_values
+
+# ==========================================
+# 1. CREATE THE SIGNAL
+# ==========================================
+t1 = 1.1e-9
+t2 = 2e-9
+t3 = 12e-9
+t4 = 37e-9
+
+# amplitude
+I1 = 16.6
+I2 = 9.3
+
+# n
+n = 1.8
+
+# koeficijenti k1 i k2
+k1 = np.exp(-t1/t2 * (n * t2 / t1)**(1/n))
+k2 = np.exp(-t3/t4 * (n * t4 / t3)**(1/n))
+
+# vremenski opseg 0 do 50 ns
+fs = 20e6  # Sample rate (Hz)
+dt = 1 / fs
+#t = np.linspace(0, dt , 1000)  # 1000 points from 0 to approx 50 ns
+t = np.linspace(0, 2e-6, 5000)
+# funkcija struje
+i = (I1 / k1) * ((t / t1)**n / (1 + (t / t1)**n)) * np.exp(-t / t2) + \
+    (I2 / k2) * ((t / t3)**n / (1 + (t / t3)**n)) * np.exp(-t / t4)
+
+# crtanje
+plt.plot(t * 1e9, i)
+plt.xlabel("t [ns]")
+plt.ylabel("i(t) [A]")
+plt.title("Impuls struje")
+plt.grid()
+plt.show()
+
+# Prepare signals for Prony
+clean_signal = i
+noise = np.random.normal(0, 0.2, len(t))
+noisy_signal = clean_signal + noise
+
+# ==========================================
+# 2. RUN PRONY'S METHOD
+# ==========================================
+num_poles = 256
+freqs, dampings, amps, phases, z_roots, h_values = prony_method(noisy_signal, dt, num_poles)
+
+# ==========================================
+# 3. RECONSTRUCT SIGNALS FOR PLOTTING
+# ==========================================
+reconstructed_complex = np.zeros(len(t), dtype=complex)
+for k in range(num_poles):
+    reconstructed_complex += h_values[k] * (z_roots[k] ** np.arange(len(t)))
+reconstructed_signal = np.real(reconstructed_complex)
+
+# Residual
+residual = noisy_signal - reconstructed_signal
+
+# Extract individual components (for plotting)
+components = []
+pos_freqs = []
+for i in range(len(freqs)):
+    if freqs[i] > 0:
+        pos_freqs.append(freqs[i])
+        comp = amps[i] * np.exp(dampings[i] * t) * np.cos(2 * np.pi * freqs[i] * t + phases[i])
+        components.append(comp)
+
+# Print results
+print(f"{'Frequency (Hz)':>15} | {'Damping':>10} | {'Amplitude':>10} | {'Phase (rad)':>12}")
+print("-" * 60)
+for i in range(len(freqs)):
+    if freqs[i] > 0:
+        print(f"{freqs[i]:>15.3f} | {dampings[i]:>10.3f} | {amps[i]:>10.3f} | {phases[i]:>12.3f}")
+
+# ==========================================
+# 4. PLOT THE GRAPHS
+# ==========================================
+fig = plt.figure(figsize=(14, 12))
+fig.suptitle("Prony Method Analysis", fontsize=16, fontweight='bold')
+
+# Top Left: Time Domain Comparison
+ax1 = plt.subplot(3, 2, 1)
+ax1.plot(t, noisy_signal, color='gray', alpha=0.6, label='Noisy Input', linewidth=1)
+ax1.plot(t, clean_signal, color='blue', alpha=0.4, label='True Clean Signal', linewidth=1)
+
+ax1.set_title("Time Domain: Input vs Reconstruction")
+ax1.set_xlabel("Time (s)")
+ax1.set_ylabel("Amplitude")
+ax1.legend()
+ax1.grid(True)
+
+ax2 = plt.subplot(3, 2, 2)
+
+ax2.plot(t, reconstructed_signal, color='red', label='Prony Reconstruction', linewidth=2)
+ax2.set_title("Time Domain: Input vs Reconstruction")
+ax2.set_xlabel("Time (s)")
+ax2.set_ylabel("Amplitude")
+ax2.legend()
+ax2.grid(True)
+
+# Top Right: Residual
+ax3 = plt.subplot(3, 2, 3)
+ax3.plot(t, residual, color='purple', linewidth=1)
+ax3.set_title("Residual (Noisy Signal - Prony Reconstruction)")
+ax3.set_xlabel("Time (s)")
+ax3.set_ylabel("Amplitude")
+ax3.grid(True)
+
+# Bottom Left: S-Plane Pole Plot
+ax4 = plt.subplot(3, 2, 4)
+ax4.scatter(freqs, dampings, color='red', s=100, zorder=5, edgecolors='black')
+ax4.set_title("Poles in s-Plane (Freq vs Damping)")
+ax4.set_xlabel("Frequency (Hz)")
+ax4.set_ylabel("Damping")
+
+# Bottom Right: Extracted Components
+ax5 = plt.subplot(3, 2, 5)
+colors = ['blue', 'orange']
+
+for i, comp in enumerate(components):
+    ax5.plot(t, comp, color=colors[i % len(colors)], label=f"Comp {i+1}: {pos_freqs[i]:.1f} Hz", linewidth=2)
+ax5.legend()
+ax5.set_title("Extracted Damped Sinusoids")
+ax5.set_xlabel("Time (s)")
+ax5.set_ylabel("Amplitude")
+ax5.grid(True)
+
+# **New: Spectrum of Frequencies Found by Prony**
+ax6 = plt.subplot(3, 2, 6)
+ax6.stem(pos_freqs, amps[:len(pos_freqs)], basefmt=" ", linefmt='b-', markerfmt='bo')
+ax6.set_xlabel("Frequency (Hz)")
+ax6.set_ylabel("Amplitude")
+ax6.set_title("Spectral Content from Prony")
+ax6.grid(True)
+
+# Adjust layout
+plt.tight_layout()
+plt.show()
